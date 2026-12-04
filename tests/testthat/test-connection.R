@@ -90,7 +90,7 @@ test_that("Non-blocking open polls with curl_ready() until headers arrive", {
     Sys.sleep(0.5)
     writeLines(c("HTTP/1.1 200 OK", "Content-Length: 5", ""), con, sep = "\r\n")
     flush(con)
-    Sys.sleep(1)
+    Sys.sleep(2)
     writeBin(charToRaw("hello"), con)
     close(con)
   })
@@ -114,7 +114,7 @@ test_that("Non-blocking open polls with curl_ready() until headers arrive", {
     }
   })[["elapsed"]]
   expect_gte(elapsed_headers, 0.4)
-  expect_lt(elapsed_headers, 1.2)
+  expect_lt(elapsed_headers, 2)
   expect_equal(handle_data(h)$status_code, 200L)
   expect_equal(readBin(con, raw(), 10), raw())
 
@@ -132,7 +132,7 @@ test_that("curl_ready() validates connection state and surfaces curl errors", {
   con <- curl(httpbin("get"))
   expect_error(curl_ready(con), "not open")
   close(con)
-  expect_error(curl_ready(con), "closed")
+  expect_error(curl_ready(con), "invalid connection")
 
   port <- find_port()
   con2 <- curl(paste0("http://127.0.0.1:", port))
@@ -142,4 +142,19 @@ test_that("curl_ready() validates connection state and surfaces curl errors", {
     while (!curl_ready(con2)) Sys.sleep(0.01),
     class = "curl_error_couldnt_connect"
   )
+})
+
+test_that("curl_ready() rejects non-curl connections", {
+  tc <- textConnection("foo")
+  on.exit(close(tc))
+  class(tc) <- c("curl", class(tc))
+  expect_error(curl_ready(tc), "not a curl connection")
+  expect_error(multi_fdset(tc), "not a curl connection")
+})
+
+test_that("Unreferenced curl connections get destroyed by the GC", {
+  n <- nrow(showConnections(all = TRUE))
+  local(curl(httpbin("get")))
+  gc()
+  expect_equal(nrow(showConnections(all = TRUE)), n)
 })

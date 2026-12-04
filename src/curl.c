@@ -169,8 +169,6 @@ static void cleanup(Rconnection con) {
   free(req->buf);
   free(req->url);
   free(req);
-  if (con->ex_ptr)
-    R_ClearExternalPtr((SEXP) con->ex_ptr);
 }
 
 /* reset to pre-opened state */
@@ -213,15 +211,16 @@ static int is_ready(request *req) {
   return !req->has_more || req->has_data || has_final_headers(req);
 }
 
+static Rboolean rcurl_open(Rconnection con);
+
+/* look up the Rconnection via the R API and verify it is ours before
+ * casting con->private (R errors itself for closed/invalid connections) */
 static Rconnection get_curl_connection(SEXP ptr) {
   if (!Rf_inherits(ptr, "curl"))
     Rf_error("Argument 'con' must be a curl connection");
-  SEXP id = Rf_getAttrib(ptr, Rf_install("conn_id"));
-  if (TYPEOF(id) != EXTPTRSXP)
+  Rconnection con = R_GetConnection(ptr);
+  if (con->open != rcurl_open)
     Rf_error("Connection is not a curl connection");
-  Rconnection con = (Rconnection) R_ExternalPtrAddr(id);
-  if (!con)
-    Rf_error("Connection is closed");
   return con;
 }
 
@@ -355,9 +354,6 @@ SEXP R_curl_connection(SEXP url, SEXP ptr, SEXP partial) {
 
   /* protect the handle */
   (req->ref->refCount)++;
-
-  /* store the Rconnection in con->ex_ptr which is the 'conn_id' attribute */
-  R_SetExternalPtrAddr((SEXP) con->ex_ptr, con);
 
   UNPROTECT(1);
   return rc;
