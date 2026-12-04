@@ -26,21 +26,18 @@ jobs:
       fail-fast: false
       matrix:
         config:
-          - {os: macOS-15-intel, r: 'release'}
-          - {os: macOS-15-intel, r: 'release', ssl-backend: Secure-Transport}
-          - {os: macOS-15,       r: 'release'}
-          - {os: macOS-15,       r: 'next', brew: 'homebrew'}
+          - {os: macOS-26-intel, r: 'release'}
+          - {os: macOS-26-intel, r: 'release', ssl-backend: Secure-Transport}
+          - {os: macOS-latest,   r: 'release'}
+          - {os: macOS-latest,   r: 'release', brew: 'homebrew'}
           - {os: windows-latest, r: 'devel'}
           - {os: windows-latest, r: 'release', ssl-backend: openssl}
           - {os: windows-latest, r: 'release'}
           - {os: windows-latest, r: '4.2'}
-          - {os: windows-latest, r: '4.1', ssl-backend: openssl}
-          - {os: windows-latest, r: '4.1'}
-          - {os: windows-latest, r: '3.6'}
-          - {os: ubuntu-24.04, r: 'devel', http-user-agent: 'release'}
-          - {os: ubuntu-24.04, r: 'release'}
-          - {os: ubuntu-24.04-arm, r: 'release' }
-          - {os: ubuntu-24.04-arm, r: 'devel' }
+          - {os: ubuntu-26.04, r: 'devel', http-user-agent: 'release'}
+          - {os: ubuntu-26.04, r: 'release'}
+          - {os: ubuntu-26.04-arm, r: 'release' }
+          - {os: ubuntu-26.04-arm, r: 'devel' }
           - {os: windows-11-arm, r: 'release'}
 
 
@@ -72,8 +69,6 @@ jobs:
         with:
           extra-packages: any::rcmdcheck
           needs: check
-          pak-version: 'devel'
-          cache: false
 
       - uses: r-lib/actions/check-r-package@v2
         env:
