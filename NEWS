@@ -1,7 +1,9 @@
-8.2.0
- - Non blocking connections return immediately after headers are received (#460)
+8.3.0
  - New curl_ready() to poll non-blocking connections opened with mode 's' (#462)
  - Fix leak of unreferenced curl() connections which were never destroyed by the GC
+
+8.2.0
+ - Non blocking connections return immediately after headers are received (#460)
 
 8.1.0
  - Win/MacOS: update to libcurl 8.14.20261014 (mainly CVE backports)
