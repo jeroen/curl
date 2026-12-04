@@ -2,9 +2,12 @@
 % Please edit documentation in R/curl.R
 \name{curl}
 \alias{curl}
+\alias{curl_ready}
 \title{Curl connection interface}
 \usage{
 curl(url = "https://hb.cran.dev/get", open = "", handle = new_handle())
+
+curl_ready(con)
 }
 \arguments{
 \item{url}{character string. See examples.}
@@ -13,6 +16,8 @@ curl(url = "https://hb.cran.dev/get", open = "", handle = new_handle())
 initially. Currently only "r" and "rb" are supported.}
 
 \item{handle}{a curl handle object}
+
+\item{con}{a curl connection opened with \code{open(con, "rbfs", blocking = FALSE)}.}
 }
 \description{
 Drop-in replacement for base \code{\link[=url]{url()}} that supports https, ftps,
@@ -25,6 +30,17 @@ In this case \code{readBin} and \code{readLines} will return immediately with da
 that is available without waiting. For such non-blocking connections the caller
 needs to call \code{\link[=isIncomplete]{isIncomplete()}} to check if the download has completed
 yet.
+
+To also avoid blocking while waiting for response headers, include \code{"s"} in
+the open mode (e.g. \code{open(con, "rbfs", blocking = FALSE)}), then call
+\code{curl_ready(con)} together with \code{\link[=multi_fdset]{multi_fdset()}} until it returns \code{TRUE}
+(indicating that the final response headers or body data have arrived, or
+the transfer has finished). Each call to \code{curl_ready()} performs a single
+non-blocking step of the transfer. Note that \code{\link[=multi_fdset]{multi_fdset()}} may return no
+file descriptors (e.g. right after opening, or during DNS resolution), so
+an event loop should also call \code{curl_ready()} when \code{fds$timeout} expires.
+Once it returns \code{TRUE}, use \code{\link[=readBin]{readBin()}} to read the body. HTTP errors are
+not raised in this mode; check the status code with \code{\link[=handle_data]{handle_data()}}.
 }
 \examples{
 \dontrun{
@@ -75,4 +91,21 @@ con <- gzcon(curl("https://jeroen.github.io/data/nycflights13.json.gz"))
 nycflights <- stream_in(con)
 }
 
+\dontrun{
+# Wait for response headers on the 'later' event loop
+h <- new_handle()
+con <- curl("https://hb.cran.dev/delay/2", handle = h)
+open(con, "rbfs", blocking = FALSE)
+wait_for_headers <- function(...) {
+  if (curl_ready(con)) {
+    print(handle_data(h)$status_code)
+  } else {
+    fds <- multi_fdset(con)
+    later::later_fd(wait_for_headers, readfds = fds$reads,
+      writefds = fds$writes, exceptfds = fds$exceptions,
+      timeout = max(fds$timeout, 0) / 1000)
+  }
+}
+wait_for_headers()
+}
 }

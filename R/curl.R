@@ -10,6 +10,17 @@
 #' needs to call [isIncomplete()] to check if the download has completed
 #' yet.
 #'
+#' To also avoid blocking while waiting for response headers, include `"s"` in
+#' the open mode (e.g. `open(con, "rbfs", blocking = FALSE)`), then call
+#' `curl_ready(con)` together with [multi_fdset()] until it returns `TRUE`
+#' (indicating that the final response headers or body data have arrived, or
+#' the transfer has finished). Each call to `curl_ready()` performs a single
+#' non-blocking step of the transfer. Note that [multi_fdset()] may return no
+#' file descriptors (e.g. right after opening, or during DNS resolution), so
+#' an event loop should also call `curl_ready()` when `fds$timeout` expires.
+#' Once it returns `TRUE`, use [readBin()] to read the body. HTTP errors are
+#' not raised in this mode; check the status code with [handle_data()].
+#'
 #' @useDynLib curl R_curl_connection
 #' @export
 #' @param url character string. See examples.
@@ -66,6 +77,32 @@
 #'
 curl <- function(url = "https://hb.cran.dev/get", open = "", handle = new_handle()){
   curl_connection(url, open, handle)
+}
+
+#' @rdname curl
+#' @param con a curl connection opened with `open(con, "rbfs", blocking = FALSE)`.
+#' @examples
+#' \dontrun{
+#' # Wait for response headers on the 'later' event loop
+#' h <- new_handle()
+#' con <- curl("https://hb.cran.dev/delay/2", handle = h)
+#' open(con, "rbfs", blocking = FALSE)
+#' wait_for_headers <- function(...) {
+#'   if (curl_ready(con)) {
+#'     print(handle_data(h)$status_code)
+#'   } else {
+#'     fds <- multi_fdset(con)
+#'     later::later_fd(wait_for_headers, readfds = fds$reads,
+#'       writefds = fds$writes, exceptfds = fds$exceptions,
+#'       timeout = max(fds$timeout, 0) / 1000)
+#'   }
+#' }
+#' wait_for_headers()
+#' }
+#' @useDynLib curl R_curl_ready
+#' @export
+curl_ready <- function(con){
+  .Call(R_curl_ready, con)
 }
 
 # 'stream' currently only used for non-blocking connections to prevent
