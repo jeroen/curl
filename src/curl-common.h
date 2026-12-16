@@ -71,7 +71,7 @@ struct curl_slist* vec_to_slist(SEXP vec);
 curl_mime* make_form(CURL *handle, SEXP form, form_file_node **out_files);
 void set_form(reference *ref, curl_mime *newform, form_file_node *newfiles);
 void free_form_files(form_file_node *files);
-void refresh_form_files(reference *ref);
+CURLcode refresh_form_files(reference *ref);
 void reset_resheaders(reference *ref);
 void reset_errbuf(reference *ref);
 void clean_handle(reference *ref);

@@ -261,7 +261,13 @@ static Rboolean rcurl_open(Rconnection con) {
   assert(curl_easy_setopt(handle, CURLOPT_WRITEDATA, req));
 
   /* add the handle to the pool and lock it */
-  refresh_form_files(req->ref);
+  reset_errbuf(req->ref);
+  CURLcode form_status = refresh_form_files(req->ref);
+  if (form_status != CURLE_OK) {
+    curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, NULL);
+    curl_easy_setopt(handle, CURLOPT_WRITEDATA, NULL);
+    assert_status(form_status, req->ref);
+  }
   massert(curl_multi_add_handle(req->manager, handle));
   req->ref->locked = 1;
 

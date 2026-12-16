@@ -25,9 +25,11 @@ SEXP R_curl_fetch_memory(SEXP url, SEXP ptr, SEXP nonblocking){
   curl_easy_setopt(handle, CURLOPT_WRITEDATA, &body);
 
   /* perform blocking request */
-  refresh_form_files(get_ref(ptr));
-  CURLcode status = Rf_asLogical(nonblocking) ?
-    curl_perform_with_interrupt(handle) : curl_easy_perform(handle);
+  CURLcode status = refresh_form_files(get_ref(ptr));
+  if (status == CURLE_OK) {
+    status = Rf_asLogical(nonblocking) ?
+      curl_perform_with_interrupt(handle) : curl_easy_perform(handle);
+  }
 
   /* Reset for reuse */
   curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, NULL);
@@ -76,9 +78,11 @@ SEXP R_curl_fetch_disk(SEXP url, SEXP ptr, SEXP path, SEXP mode, SEXP nonblockin
   curl_easy_setopt(handle, CURLOPT_WRITEDATA, dest);
 
   /* perform blocking request */
-  refresh_form_files(get_ref(ptr));
-  CURLcode status = Rf_asLogical(nonblocking) ?
-    curl_perform_with_interrupt(handle): curl_easy_perform(handle);
+  CURLcode status = refresh_form_files(get_ref(ptr));
+  if (status == CURLE_OK) {
+    status = Rf_asLogical(nonblocking) ?
+      curl_perform_with_interrupt(handle) : curl_easy_perform(handle);
+  }
 
   /* cleanup */
   curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, NULL);

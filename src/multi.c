@@ -205,13 +205,43 @@ SEXP R_multi_run(SEXP pool_ptr, SEXP timeout, SEXP max){
       massert(curl_multi_wait(multi, NULL, 0, (int) (waitforit * 1000), &numfds));
 
     /* refresh form_file sizes on newly queued handles right before first perform */
+    int refreshed_err = 0;
     for(SEXP cur = mref->handles; cur != R_NilValue; cur = CDR(cur)){
-      reference *ref = get_ref(CAR(cur));
+      SEXP handle_ptr = CAR(cur);
+      reference *ref = get_ref(handle_ptr);
       if(!ref->async.started){
-        if(ref->form_files)
-          refresh_form_files(ref);
         ref->async.started = 1;
+        if(ref->form_files){
+          reset_errbuf(ref);
+          CURLcode status = refresh_form_files(ref);
+          if(status != CURLE_OK){
+            PROTECT(handle_ptr);
+            SEXP cb_error = PROTECT(ref->async.error);
+            SEXP cb_data = PROTECT(ref->async.data);
+            multi_release(ref);
+            if(Rf_isFunction(cb_data)){
+              SEXP buf = PROTECT(Rf_allocVector(RAWSXP, 0));
+              SEXP call = PROTECT(Rf_lang3(cb_data, buf, Rf_ScalarInteger(1)));
+              Rf_eval(call, R_GlobalEnv);
+              UNPROTECT(2);
+            }
+            total_fail++;
+            if(Rf_isFunction(cb_error)){
+              raise_libcurl_error(status, ref, cb_error);
+            }
+            UNPROTECT(3);
+            refreshed_err = 1;
+            break;
+          }
+        }
       }
+    }
+    if(refreshed_err){
+      int remaining = 0;
+      for(SEXP p = mref->handles; p != R_NilValue; p = CDR(p))
+        remaining++;
+      total_pending = remaining;
+      continue;
     }
 
     /* poll libcurl for new data - updates total_pending */

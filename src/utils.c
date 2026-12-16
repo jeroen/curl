@@ -38,16 +38,23 @@ void free_form_files(form_file_node *files){
   }
 }
 
-void refresh_form_files(reference *ref){
+CURLcode refresh_form_files(reference *ref){
   for(form_file_node *node = ref->form_files; node; node = node->next){
     CURLcode res = curl_mime_filedata(node->part, node->path);
-    if(res != CURLE_OK && res != CURLE_READ_ERROR)
-      assert(res);
-    if(node->filename)
-      assert(curl_mime_filename(node->part, node->filename));
-    if(node->content_type)
-      assert(curl_mime_type(node->part, node->content_type));
+    if(res != CURLE_OK)
+      return res;
+    if(node->filename){
+      res = curl_mime_filename(node->part, node->filename);
+      if(res != CURLE_OK)
+        return res;
+    }
+    if(node->content_type){
+      res = curl_mime_type(node->part, node->content_type);
+      if(res != CURLE_OK)
+        return res;
+    }
   }
+  return CURLE_OK;
 }
 
 void set_form(reference *ref, curl_mime *newform, form_file_node *newfiles){

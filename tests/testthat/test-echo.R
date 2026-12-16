@@ -209,3 +209,30 @@ test_that("queued multi_add refreshes form_file sizes before multi_run", {
   expect_identical(body_grow$files$upload, "1234567890")
   expect_identical(body_shrink$files$upload, "ab")
 })
+
+test_that("queued multi_add raises error callback when form_file is missing", {
+  skip_if_not_installed("httpuv")
+
+  tmp <- tempfile(fileext = ".bin")
+  on.exit(unlink(tmp), add = TRUE)
+  writeBin(charToRaw("12345"), tmp)
+
+  h <- new_handle(url = httpbin("post"))
+  handle_setform(h, upload = form_file(tmp))
+
+  pool <- new_pool()
+  err_obj <- NULL
+  multi_add(
+    h,
+    done = function(res) stop("unexpected success"),
+    fail = function(err) err_obj <<- err,
+    pool = pool
+  )
+
+  unlink(tmp)
+  out <- multi_run(pool = pool)
+  expect_identical(out$success, 0L)
+  expect_identical(out$error, 1L)
+  expect_identical(out$pending, 0L)
+  expect_s3_class(err_obj, "curl_error_read_error")
+})
