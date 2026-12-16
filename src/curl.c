@@ -51,7 +51,7 @@ typedef struct {
   char *cur;
   int has_data;
   int has_more;
-  int used;
+  int started;
   int partial;
   size_t size;
   size_t limit;
@@ -98,18 +98,19 @@ static size_t pop(void *target, size_t max, request *req){
   return copy_size;
 }
 
-static void check_handles(CURLM *manager, reference *ref) {
-  for(int msg = 1; msg > 0;){
-    CURLMsg *out = curl_multi_info_read(manager, &msg);
-    if(out)
-      assert_status(out->data.result, ref);
+static CURLcode perform(request *req) {
+  if(!req->started){
+    CURLcode status = refresh_form_files(req->ref);
+    if(status != CURLE_OK){
+      req->has_more = 0;
+      return status;
+    }
+    req->started = 1;
   }
-}
-
-static void fetchdata(request *req) {
-  R_CheckUserInterrupt();
   massert(curl_multi_perform(req->manager, &(req->has_more)));
-  check_handles(req->manager, req->ref);
+  int remaining;
+  CURLMsg *out = curl_multi_info_read(req->manager, &remaining);
+  return out ? out->data.result : CURLE_OK;
 }
 
 static size_t rcurl_read(void *target, size_t sz, size_t ni, Rconnection con) {
@@ -129,7 +130,8 @@ static size_t rcurl_read(void *target, size_t sz, size_t ni, Rconnection con) {
     int numfds;
     massert(curl_multi_wait(req->manager, NULL, 0, con->blocking ? 1000 : 10, &numfds));
 
-    fetchdata(req);
+    R_CheckUserInterrupt();
+    assert_status(perform(req), req->ref);
     total_size += pop((char*)target + total_size, (req_size-total_size), req);
 
     //return less than requested data for non-blocking connections, or curl_fetch_stream()
@@ -237,9 +239,9 @@ SEXP R_curl_ready(SEXP ptr) {
     Rf_error("Connection is not open");
   if (req->has_more) {
     R_CheckUserInterrupt();
-    massert(curl_multi_perform(req->manager, &(req->has_more)));
+    CURLcode status = perform(req);
     con->incomplete = req->has_more || req->size;
-    check_handles(req->manager, req->ref);
+    assert_status(status, req->ref);
   }
   return Rf_ScalarLogical(is_ready(req));
 }
@@ -262,12 +264,6 @@ static Rboolean rcurl_open(Rconnection con) {
 
   /* add the handle to the pool and lock it */
   reset_errbuf(req->ref);
-  CURLcode form_status = refresh_form_files(req->ref);
-  if (form_status != CURLE_OK) {
-    curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, NULL);
-    curl_easy_setopt(handle, CURLOPT_WRITEDATA, NULL);
-    assert_status(form_status, req->ref);
-  }
   massert(curl_multi_add_handle(req->manager, handle));
   req->ref->locked = 1;
 
@@ -275,7 +271,7 @@ static Rboolean rcurl_open(Rconnection con) {
   req->handle = handle;
   req->cur = req->buf;
   req->size = 0;
-  req->used = 1;
+  req->started = 0;
   req->has_data = 0;
   req->has_more = 1;
   reset_resheaders(req->ref);
@@ -296,15 +292,12 @@ static Rboolean rcurl_open(Rconnection con) {
       reset(con); //cleanup before jumping
       assert_message(CURLE_ABORTED_BY_CALLBACK, NULL);
     }
-    massert(curl_multi_perform(req->manager, &(req->has_more)));
-    for(int msg = 1; msg > 0;){
-      CURLMsg *out = curl_multi_info_read(req->manager, &msg);
-      if(out && out->data.result != CURLE_OK){
-        const char *errmsg = strlen(req->ref->errbuf) ? req->ref->errbuf : curl_easy_strerror(out->data.result);
-        Rf_warningcall(R_NilValue, "Failed to open '%s': %s", req->url, errmsg);
-        reset(con);
-        return FALSE;
-      }
+    CURLcode status = perform(req);
+    if(status != CURLE_OK){
+      const char *errmsg = strlen(req->ref->errbuf) ? req->ref->errbuf : curl_easy_strerror(status);
+      Rf_warningcall(R_NilValue, "Failed to open '%s': %s", req->url, errmsg);
+      reset(con);
+      return FALSE;
     }
   }
 
@@ -337,7 +330,6 @@ SEXP R_curl_connection(SEXP url, SEXP ptr, SEXP partial) {
   req->buf = malloc(req->limit);
   req->manager = curl_multi_init();
   req->partial = Rf_asLogical(partial); //only for curl_fetch_stream()
-  req->used = 0;
 
   /* allocate url string */
   req->url = malloc(strlen(Rf_translateCharUTF8(Rf_asChar(url))) + 1);

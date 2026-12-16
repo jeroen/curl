@@ -269,6 +269,7 @@ SEXP R_handle_setopt(SEXP ptr, SEXP keys, SEXP values){
 
   for(int i = 0; i < Rf_length(keys); i++){
     int key = INTEGER(keys)[i];
+    long number = 0;
     const char* optname = CHAR(STRING_ELT(optnames, i));
     SEXP val = VECTOR_ELT(values, i);
     if(key == 20056) // legacy CURLOPT_PROGRESSFUNCTION
@@ -335,7 +336,8 @@ SEXP R_handle_setopt(SEXP ptr, SEXP keys, SEXP values){
          CURLAUTH_ANY (see R/values.R) exceed both INT_MAX and, on Windows,
          LONG_MAX. There the truncation to 32-bit long keeps the low bits,
          which is the exact value these masks have in a 32-bit C long. */
-      set_user_option(key, (long) (long long) Rf_asReal(val));
+      number = (long) (long long) Rf_asReal(val);
+      set_user_option(key, number);
     } else if(r_curl_is_off_t_option(key)){
       if(!Rf_isNumeric(val) || Rf_length(val) != 1)
         Rf_error("Value for option %s (%d) must be a number.", optname, key);
@@ -361,6 +363,15 @@ SEXP R_handle_setopt(SEXP ptr, SEXP keys, SEXP values){
       }
     } else {
       Rf_error("Option %s (%d) has unknown or unsupported type.", optname, key);
+    }
+
+    /* These options replace the MIME request. CUSTOMREQUEST only changes
+       the verb, so it must keep refreshing the multipart body. */
+    if(ref->form_files && (key == CURLOPT_POSTFIELDS || key == CURLOPT_COPYPOSTFIELDS ||
+       key == CURLOPT_POST || key == CURLOPT_UPLOAD || key == CURLOPT_MIMEPOST ||
+       ((key == CURLOPT_HTTPGET || key == CURLOPT_NOBODY) && number))){
+      free_form_files(ref->form_files);
+      ref->form_files = NULL;
     }
   }
   UNPROTECT(1);

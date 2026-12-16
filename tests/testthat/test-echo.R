@@ -124,6 +124,10 @@ test_that("form_file handles file size changes, custom names, and missing files"
   handle_setopt(h, url = "http://example.com/post")
   expect_error(curl_echo(h), class = "curl_error_read_error")
 
+  # Switching the request body must stop consulting the old file.
+  handle_setopt(h, httpget = TRUE)
+  expect_identical(curl_echo(h)$method, "GET")
+
   # Bytes-encoded custom filename works without error
   writeBin(shrunk, tmp)
   raw_name <- "custom_bytes.bin"
@@ -229,10 +233,26 @@ test_that("queued multi_add raises error callback when form_file is missing", {
     pool = pool
   )
 
+  other <- new_handle(url = httpbin("post"))
+  handle_setform(other, upload = form_file(tmp))
+  handle_setopt(other, postfields = "test")
+  multi_add(other, pool = pool)
+
   unlink(tmp)
   out <- multi_run(pool = pool)
-  expect_identical(out$success, 0L)
+  expect_identical(out$success, 1L)
   expect_identical(out$error, 1L)
   expect_identical(out$pending, 0L)
   expect_s3_class(err_obj, "curl_error_read_error")
+})
+
+test_that("a missing form file fails on first poll of a nonblocking connection", {
+  tmp <- tempfile()
+  writeLines("upload", tmp)
+  h <- new_handle()
+  handle_setform(h, upload = form_file(tmp))
+  unlink(tmp)
+  con <- curl(httpbin("post"), "rbfs", handle = h)
+  on.exit(close(con))
+  expect_error(curl_ready(con), class = "curl_error_read_error")
 })
