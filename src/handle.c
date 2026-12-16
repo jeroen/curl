@@ -271,15 +271,17 @@ SEXP R_handle_setopt(SEXP ptr, SEXP keys, SEXP values){
     int key = INTEGER(keys)[i];
     const char* optname = CHAR(STRING_ELT(optnames, i));
     SEXP val = VECTOR_ELT(values, i);
+    if(key == 20056) // legacy CURLOPT_PROGRESSFUNCTION
+      key = CURLOPT_XFERINFOFUNCTION;
     if(val == R_NilValue){
-      if (strcmp(optname, "progressfunction") == 0 || key == 20056) {
+      if(key == CURLOPT_XFERINFOFUNCTION){
         set_user_option(CURLOPT_XFERINFOFUNCTION, NULL);
         set_user_option(CURLOPT_XFERINFODATA, NULL);
         SET_VECTOR_ELT(prot, 1, R_NilValue);
       } else {
         set_user_option(key, NULL);
       }
-    } else if (key == CURLOPT_XFERINFOFUNCTION || strcmp(optname, "progressfunction") == 0 || key == 20056) {
+    } else if (key == CURLOPT_XFERINFOFUNCTION) {
       if (TYPEOF(val) != CLOSXP)
         Rf_error("Value for option %s (%d) must be a function.", optname, key);
 
