@@ -20,8 +20,15 @@ void clean_handle(reference *ref){
       curl_slist_free_all(ref->headers);
     if(ref->custom)
       curl_slist_free_all(ref->custom);
-    if(ref->form)
-      curl_formfree(ref->form);
+    if(ref->form_files){
+      free_form_files(ref->form_files);
+      ref->form_files = NULL;
+    }
+    if(ref->form){
+      if(ref->handle)
+        curl_easy_setopt(ref->handle, CURLOPT_MIMEPOST, NULL);
+      curl_mime_free(ref->form);
+    }
     if(ref->handle)
       curl_easy_cleanup(ref->handle);
     if(ref->resheaders.buf)
@@ -223,7 +230,7 @@ SEXP R_new_handle(void){
 SEXP R_handle_reset(SEXP ptr){
   //reset all fields
   reference *ref = get_ref(ptr);
-  set_form(ref, NULL);
+  set_form(ref, NULL, NULL);
   reset_errbuf(ref);
   curl_easy_reset(ref->handle);
 
@@ -265,8 +272,14 @@ SEXP R_handle_setopt(SEXP ptr, SEXP keys, SEXP values){
     const char* optname = CHAR(STRING_ELT(optnames, i));
     SEXP val = VECTOR_ELT(values, i);
     if(val == R_NilValue){
-      set_user_option(key, NULL);
-    } else if (key == CURLOPT_XFERINFOFUNCTION) {
+      if (strcmp(optname, "progressfunction") == 0 || key == 20056) {
+        set_user_option(CURLOPT_XFERINFOFUNCTION, NULL);
+        set_user_option(CURLOPT_XFERINFODATA, NULL);
+        SET_VECTOR_ELT(prot, 1, R_NilValue);
+      } else {
+        set_user_option(key, NULL);
+      }
+    } else if (key == CURLOPT_XFERINFOFUNCTION || strcmp(optname, "progressfunction") == 0 || key == 20056) {
       if (TYPEOF(val) != CLOSXP)
         Rf_error("Value for option %s (%d) must be a function.", optname, key);
 
@@ -274,14 +287,6 @@ SEXP R_handle_setopt(SEXP ptr, SEXP keys, SEXP values){
       set_user_option(CURLOPT_XFERINFODATA, val);
       set_user_option(CURLOPT_NOPROGRESS, 0L);
       SET_VECTOR_ELT(prot, 1, val); //protect gc
-    } else if (key == CURLOPT_PROGRESSFUNCTION) {
-      if (TYPEOF(val) != CLOSXP)
-        Rf_error("Value for option %s (%d) must be a function.", optname, key);
-
-      set_user_option(CURLOPT_PROGRESSFUNCTION,(curl_progress_callback) R_curl_callback_progress);
-      set_user_option(CURLOPT_PROGRESSDATA, val);
-      set_user_option(CURLOPT_NOPROGRESS, 0L);
-      SET_VECTOR_ELT(prot, 2, val); //protect gc
     } else if (key == CURLOPT_READFUNCTION) {
       if (TYPEOF(val) != CLOSXP)
         Rf_error("Value for option %s (%d) must be a function.", optname, key);
@@ -363,7 +368,10 @@ SEXP R_handle_setopt(SEXP ptr, SEXP keys, SEXP values){
 SEXP R_handle_setform(SEXP ptr, SEXP form){
   if(!Rf_isVector(form))
     Rf_error("Form must be a list.");
-  set_form(get_ref(ptr), make_form(form));
+  reference *ref = get_ref(ptr);
+  form_file_node *files = NULL;
+  curl_mime *mime = make_form(ref->handle, form, &files);
+  set_form(ref, mime, files);
   return Rf_ScalarLogical(1);
 }
 

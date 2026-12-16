@@ -53,6 +53,7 @@ void multi_release(reference *ref){
   ref->async.error = NULL;
   ref->async.data = NULL;
   ref->async.node = NULL;
+  ref->async.started = 0;
 
   /* Unlock handle (and cleanup if needed) */
   ref->locked = 0;
@@ -94,6 +95,7 @@ SEXP R_multi_add(SEXP handle_ptr, SEXP cb_complete, SEXP cb_error, SEXP cb_data,
 
   /* create node in ref */
   ref->async.mref = mref;
+  ref->async.started = 0;
   mref->handles = reflist_add(mref->handles, handle_ptr);
   R_SetExternalPtrProtected(pool_ptr, mref->handles);
 
@@ -201,6 +203,16 @@ SEXP R_multi_run(SEXP pool_ptr, SEXP timeout, SEXP max){
     double waitforit = fmin(time_max - seconds_elapsed, 1); //at most 1 sec to support interrupts
     if(time_max > 0)
       massert(curl_multi_wait(multi, NULL, 0, (int) (waitforit * 1000), &numfds));
+
+    /* refresh form_file sizes on newly queued handles right before first perform */
+    for(SEXP cur = mref->handles; cur != R_NilValue; cur = CDR(cur)){
+      reference *ref = get_ref(CAR(cur));
+      if(!ref->async.started){
+        if(ref->form_files)
+          refresh_form_files(ref);
+        ref->async.started = 1;
+      }
+    }
 
     /* poll libcurl for new data - updates total_pending */
     if(curl_multi_perform(multi, &(total_pending)) != CURLM_OK)

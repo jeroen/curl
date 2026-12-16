@@ -23,6 +23,7 @@ static int process_server(void) {
 SEXP R_curl_dryrun(SEXP ptr){
   CURL *handle = get_handle(ptr);
   curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, write_nothing);
+  refresh_form_files(get_ref(ptr));
   CURLM * multi_handle = curl_multi_init();
   if(CURLM_OK != curl_multi_add_handle(multi_handle, handle))
     Rf_error("Failed to add handle");

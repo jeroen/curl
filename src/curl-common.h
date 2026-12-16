@@ -1,8 +1,5 @@
 #include <Rinternals.h>
 
-/* for now we use the old form APIs to support older distros */
-#define CURL_DISABLE_DEPRECATION 1
-
 #include <curl/curl.h>
 #include <curl/easy.h>
 #include <string.h>
@@ -37,12 +34,22 @@ typedef struct {
   SEXP complete;
   SEXP error;
   SEXP data;
+  int started;
 } async;
+
+typedef struct form_file_node {
+  curl_mimepart *part;
+  char *path;
+  char *filename;
+  char *content_type;
+  struct form_file_node *next;
+} form_file_node;
 
 typedef struct {
   SEXP handleptr;
   CURL *handle;
-  struct curl_httppost *form;
+  curl_mime *form;
+  form_file_node *form_files;
   struct curl_slist *headers;
   struct curl_slist *custom;
   char errbuf[CURL_ERROR_SIZE];
@@ -61,8 +68,10 @@ void assert_message(CURLcode res, const char *str);
 void massert(CURLMcode res);
 SEXP slist_to_vec(struct curl_slist *slist);
 struct curl_slist* vec_to_slist(SEXP vec);
-struct curl_httppost* make_form(SEXP form);
-void set_form(reference *ref, struct curl_httppost* newform);
+curl_mime* make_form(CURL *handle, SEXP form, form_file_node **out_files);
+void set_form(reference *ref, curl_mime *newform, form_file_node *newfiles);
+void free_form_files(form_file_node *files);
+void refresh_form_files(reference *ref);
 void reset_resheaders(reference *ref);
 void reset_errbuf(reference *ref);
 void clean_handle(reference *ref);
