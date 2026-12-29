@@ -27,14 +27,52 @@ reference* get_ref(SEXP ptr){
   return ref;
 }
 
-void set_form(reference *ref, struct curl_httppost* newform){
-  if(ref->form)
-    curl_formfree(ref->form);
-  ref->form = newform;
+void free_form_files(form_file_node *files){
+  while(files){
+    form_file_node *next = files->next;
+    free(files->path);
+    free(files->filename);
+    free(files->content_type);
+    free(files);
+    files = next;
+  }
+}
+
+CURLcode refresh_form_files(reference *ref){
+  for(form_file_node *node = ref->form_files; node; node = node->next){
+    CURLcode res = curl_mime_filedata(node->part, node->path);
+    if(res != CURLE_OK)
+      return res;
+    if(node->filename){
+      res = curl_mime_filename(node->part, node->filename);
+      if(res != CURLE_OK)
+        return res;
+    }
+    if(node->content_type){
+      res = curl_mime_type(node->part, node->content_type);
+      if(res != CURLE_OK)
+        return res;
+    }
+  }
+  return CURLE_OK;
+}
+
+void set_form(reference *ref, curl_mime *newform, form_file_node *newfiles){
+  if(ref->form_files){
+    free_form_files(ref->form_files);
+    ref->form_files = NULL;
+  }
+  if(ref->form){
+    curl_easy_setopt(ref->handle, CURLOPT_MIMEPOST, NULL);
+    curl_mime_free(ref->form);
+    ref->form = NULL;
+  }
   if(newform){
-    assert(curl_easy_setopt(ref->handle, CURLOPT_HTTPPOST, ref->form));
+    ref->form = newform;
+    ref->form_files = newfiles;
+    assert(curl_easy_setopt(ref->handle, CURLOPT_MIMEPOST, ref->form));
   } else {
-    //CURLOPT_HTTPPOST has bug for empty forms. We probably want this:
+    // Setting CURLOPT_MIMEPOST to NULL resets method to GET; keep empty POST:
     assert(curl_easy_setopt(ref->handle, CURLOPT_POSTFIELDS, ""));
   }
 }

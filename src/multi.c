@@ -53,6 +53,7 @@ void multi_release(reference *ref){
   ref->async.error = NULL;
   ref->async.data = NULL;
   ref->async.node = NULL;
+  ref->async.started = 0;
 
   /* Unlock handle (and cleanup if needed) */
   ref->locked = 0;
@@ -94,6 +95,7 @@ SEXP R_multi_add(SEXP handle_ptr, SEXP cb_complete, SEXP cb_error, SEXP cb_data,
 
   /* create node in ref */
   ref->async.mref = mref;
+  ref->async.started = 0;
   mref->handles = reflist_add(mref->handles, handle_ptr);
   R_SetExternalPtrProtected(pool_ptr, mref->handles);
 
@@ -121,19 +123,26 @@ SEXP R_multi_run(SEXP pool_ptr, SEXP timeout, SEXP max){
   double time_max = Rf_asReal(timeout);
   time_t time_start = time(NULL);
 
+  reference *failed = NULL;
+  CURLcode status = CURLE_OK;
   double seconds_elapsed = 0;
   while(1) {
     /* check for completed requests */
     int dirty = 0;
     int msgq = 1;
     while (msgq > 0) {
-      CURLMsg *m = curl_multi_info_read(multi, &msgq);
-      if(m && (m->msg == CURLMSG_DONE)){
+      reference *ref = failed;
+      failed = NULL;
+      if(!ref){
+        CURLMsg *m = curl_multi_info_read(multi, &msgq);
+        if(!m || m->msg != CURLMSG_DONE)
+          continue;
+        status = m->data.result;
+        assert(curl_easy_getinfo(m->easy_handle, CURLINFO_PRIVATE, (char**) &ref));
+      }
+      if(ref){
         dirty = 1;
-        reference *ref = NULL;
-        CURL *handle = m->easy_handle;
-        CURLcode status = m->data.result;
-        assert(curl_easy_getinfo(handle, CURLINFO_PRIVATE, (char**) &ref));
+        PROTECT(ref->handleptr);
 
         // prepare for callback
         SEXP cb_complete = PROTECT(ref->async.complete);
@@ -173,7 +182,7 @@ SEXP R_multi_run(SEXP pool_ptr, SEXP timeout, SEXP max){
             raise_libcurl_error(status, ref, cb_error);
           }
         }
-        UNPROTECT(4);
+        UNPROTECT(5);
       }
       R_CheckUserInterrupt();
     }
@@ -201,6 +210,28 @@ SEXP R_multi_run(SEXP pool_ptr, SEXP timeout, SEXP max){
     double waitforit = fmin(time_max - seconds_elapsed, 1); //at most 1 sec to support interrupts
     if(time_max > 0)
       massert(curl_multi_wait(multi, NULL, 0, (int) (waitforit * 1000), &numfds));
+
+    /* New handles are prepended. A failure callback may change the queue
+       or throw, so mark nothing started until we can perform the batch. */
+    for(SEXP cur = mref->handles; cur != R_NilValue; cur = CDR(cur)){
+      reference *ref = get_ref(CAR(cur));
+      if(ref->async.started)
+        break;
+      reset_errbuf(ref);
+      status = refresh_form_files(ref);
+      if(status != CURLE_OK){
+        failed = ref;
+        break;
+      }
+    }
+    if(failed)
+      continue;
+    for(SEXP cur = mref->handles; cur != R_NilValue; cur = CDR(cur)){
+      reference *ref = get_ref(CAR(cur));
+      if(ref->async.started)
+        break;
+      ref->async.started = 1;
+    }
 
     /* poll libcurl for new data - updates total_pending */
     if(curl_multi_perform(multi, &(total_pending)) != CURLM_OK)

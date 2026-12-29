@@ -20,8 +20,15 @@ void clean_handle(reference *ref){
       curl_slist_free_all(ref->headers);
     if(ref->custom)
       curl_slist_free_all(ref->custom);
-    if(ref->form)
-      curl_formfree(ref->form);
+    if(ref->form_files){
+      free_form_files(ref->form_files);
+      ref->form_files = NULL;
+    }
+    if(ref->form){
+      if(ref->handle)
+        curl_easy_setopt(ref->handle, CURLOPT_MIMEPOST, NULL);
+      curl_mime_free(ref->form);
+    }
     if(ref->handle)
       curl_easy_cleanup(ref->handle);
     if(ref->resheaders.buf)
@@ -223,7 +230,7 @@ SEXP R_new_handle(void){
 SEXP R_handle_reset(SEXP ptr){
   //reset all fields
   reference *ref = get_ref(ptr);
-  set_form(ref, NULL);
+  set_form(ref, NULL, NULL);
   reset_errbuf(ref);
   curl_easy_reset(ref->handle);
 
@@ -262,10 +269,19 @@ SEXP R_handle_setopt(SEXP ptr, SEXP keys, SEXP values){
 
   for(int i = 0; i < Rf_length(keys); i++){
     int key = INTEGER(keys)[i];
+    long number = 0;
     const char* optname = CHAR(STRING_ELT(optnames, i));
     SEXP val = VECTOR_ELT(values, i);
+    if(key == 20056) // legacy CURLOPT_PROGRESSFUNCTION
+      key = CURLOPT_XFERINFOFUNCTION;
     if(val == R_NilValue){
-      set_user_option(key, NULL);
+      if(key == CURLOPT_XFERINFOFUNCTION){
+        set_user_option(CURLOPT_XFERINFOFUNCTION, NULL);
+        set_user_option(CURLOPT_XFERINFODATA, NULL);
+        SET_VECTOR_ELT(prot, 1, R_NilValue);
+      } else {
+        set_user_option(key, NULL);
+      }
     } else if (key == CURLOPT_XFERINFOFUNCTION) {
       if (TYPEOF(val) != CLOSXP)
         Rf_error("Value for option %s (%d) must be a function.", optname, key);
@@ -274,14 +290,6 @@ SEXP R_handle_setopt(SEXP ptr, SEXP keys, SEXP values){
       set_user_option(CURLOPT_XFERINFODATA, val);
       set_user_option(CURLOPT_NOPROGRESS, 0L);
       SET_VECTOR_ELT(prot, 1, val); //protect gc
-    } else if (key == CURLOPT_PROGRESSFUNCTION) {
-      if (TYPEOF(val) != CLOSXP)
-        Rf_error("Value for option %s (%d) must be a function.", optname, key);
-
-      set_user_option(CURLOPT_PROGRESSFUNCTION,(curl_progress_callback) R_curl_callback_progress);
-      set_user_option(CURLOPT_PROGRESSDATA, val);
-      set_user_option(CURLOPT_NOPROGRESS, 0L);
-      SET_VECTOR_ELT(prot, 2, val); //protect gc
     } else if (key == CURLOPT_READFUNCTION) {
       if (TYPEOF(val) != CLOSXP)
         Rf_error("Value for option %s (%d) must be a function.", optname, key);
@@ -328,7 +336,8 @@ SEXP R_handle_setopt(SEXP ptr, SEXP keys, SEXP values){
          CURLAUTH_ANY (see R/values.R) exceed both INT_MAX and, on Windows,
          LONG_MAX. There the truncation to 32-bit long keeps the low bits,
          which is the exact value these masks have in a 32-bit C long. */
-      set_user_option(key, (long) (long long) Rf_asReal(val));
+      number = (long) (long long) Rf_asReal(val);
+      set_user_option(key, number);
     } else if(r_curl_is_off_t_option(key)){
       if(!Rf_isNumeric(val) || Rf_length(val) != 1)
         Rf_error("Value for option %s (%d) must be a number.", optname, key);
@@ -355,6 +364,15 @@ SEXP R_handle_setopt(SEXP ptr, SEXP keys, SEXP values){
     } else {
       Rf_error("Option %s (%d) has unknown or unsupported type.", optname, key);
     }
+
+    /* These options replace the MIME request. CUSTOMREQUEST only changes
+       the verb, so it must keep refreshing the multipart body. */
+    if(ref->form_files && (key == CURLOPT_POSTFIELDS || key == CURLOPT_COPYPOSTFIELDS ||
+       key == CURLOPT_POST || key == CURLOPT_UPLOAD || key == CURLOPT_MIMEPOST ||
+       ((key == CURLOPT_HTTPGET || key == CURLOPT_NOBODY) && number))){
+      free_form_files(ref->form_files);
+      ref->form_files = NULL;
+    }
   }
   UNPROTECT(1);
   return Rf_ScalarLogical(1);
@@ -363,7 +381,10 @@ SEXP R_handle_setopt(SEXP ptr, SEXP keys, SEXP values){
 SEXP R_handle_setform(SEXP ptr, SEXP form){
   if(!Rf_isVector(form))
     Rf_error("Form must be a list.");
-  set_form(get_ref(ptr), make_form(form));
+  reference *ref = get_ref(ptr);
+  form_file_node *files = NULL;
+  curl_mime *mime = make_form(ref->handle, form, &files);
+  set_form(ref, mime, files);
   return Rf_ScalarLogical(1);
 }
 

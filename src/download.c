@@ -33,8 +33,11 @@ SEXP R_download_curl(SEXP url, SEXP destfile, SEXP quiet, SEXP mode, SEXP ptr, S
   curl_easy_setopt(handle, CURLOPT_FAILONERROR, 1L);
 
   /* perform blocking request */
-  CURLcode status = Rf_asLogical(nonblocking) ?
-    curl_perform_with_interrupt(handle) : curl_easy_perform(handle);
+  CURLcode status = refresh_form_files(get_ref(ptr));
+  if (status == CURLE_OK) {
+    status = Rf_asLogical(nonblocking) ?
+      curl_perform_with_interrupt(handle) : curl_easy_perform(handle);
+  }
 
   /* cleanup */
   curl_easy_setopt(handle, CURLOPT_NOPROGRESS, 1L);
